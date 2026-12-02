@@ -43,15 +43,14 @@ HOJA_FACTURADO_2026 = "2026"
 
 DIR_SALIDA = Path(__file__).resolve().parent
 
-# Columnas útiles de OC PENDIENTES (A–T)
+# Nombres que usa el resto del reporte. Se leen por encabezado, no por posición:
+# en el Excel, Mes quedó en la columna E, AÑO se movió al final y hay una columna vacía.
 COLUMNAS_OC = [
     "ID",
     "Tipo venta",
     "Cliente",
     "Fecha",
-    "AÑO",
     "Mes",
-    "col_G",
     "uf_totalotrosdes",
     "uf_totalcaso",
     "uf_totalfac",
@@ -64,7 +63,7 @@ COLUMNAS_OC = [
     "N° FV",
     "Fecha_doc",
     "Usuario",
-    "AÑO_doc",
+    "AÑO",
 ]
 
 THEME_RGB = {
@@ -196,19 +195,44 @@ def sede_desde_cuenta(cuenta) -> str | None:
 # Lectura OC Pendientes
 # ---------------------------------------------------------------------------
 
+def _encabezados_oc(ws) -> list[tuple[int, str]]:
+    """Columna Excel → nombre interno. La segunda 'Fecha' es la de la factura."""
+    pares = []
+    fechas = 0
+    for c in range(1, min(ws.max_column, 40) + 1):
+        bruto = ws.cell(1, c).value
+        if bruto is None or not str(bruto).strip():
+            continue
+        nombre = str(bruto).strip()
+        if nombre == "Fecha":
+            fechas += 1
+            nombre = "Fecha" if fechas == 1 else "Fecha_doc"
+        pares.append((c, nombre))
+    return pares
+
+
 def leer_oc_pendientes(path: str = EXCEL_OC) -> pd.DataFrame:
     wb = load_workbook(path, data_only=True, read_only=False)
     ws = wb[HOJA_OC]
-    filas = []
-    max_col = min(ws.max_column, len(COLUMNAS_OC))
+    columnas = _encabezados_oc(ws)
+    if not columnas:
+        wb.close()
+        raise RuntimeError(f"La hoja {HOJA_OC} no tiene encabezados")
+    faltan = [n for n in ("ID", "Cliente", "Fecha", "Total $") if n not in {h for _, h in columnas}]
+    if faltan:
+        wb.close()
+        raise RuntimeError(f"Faltan columnas en {HOJA_OC}: {', '.join(faltan)}")
 
+    filas = []
     for r in range(2, ws.max_row + 1):
-        valores = [ws.cell(r, c).value for c in range(1, max_col + 1)]
+        valores = [ws.cell(r, c).value for c, _ in columnas]
         if all(v is None or (isinstance(v, str) and not v.strip()) for v in valores):
             continue
         rgb = _color_celda(ws.cell(r, 1))
         color, estado = _color_y_estado(rgb)
-        registro = dict(zip(COLUMNAS_OC[:max_col], valores))
+        registro = dict(zip((h for _, h in columnas), valores))
+        for nombre in COLUMNAS_OC:
+            registro.setdefault(nombre, None)
         registro["fila_excel"] = r
         registro["color_rgb"] = rgb
         registro["color"] = color
