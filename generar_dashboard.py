@@ -32,6 +32,7 @@ from leer_oc_pendientes import (
 from chart_tools import CSS_CHART_TOOLS, JS_CHART_TOOLS, panel_chart
 from render_excel_dashboard import render_dashboard_excel as render_dashboard_excel_views
 from fotos_pendiente import actualizar_fotos_pendiente
+from gestion_comercial_ui import CSS_GESTION, html_modal_gestion, html_seccion_gestion, js_gestion
 
 EXCEL_PROGRAMAS = (
     r"\\192.168.10.5\adl.ws\Disco I\PM\COM\Carpeta compartida comercial"
@@ -775,7 +776,7 @@ table.pivot td.empty { color: #B0BEC5; }
 @media (max-width: 900px) { .rule-grid { grid-template-columns: 1fr; } }
 .swatch { display:inline-block; width:14px; height:14px; border-radius:4px; margin-right:6px; vertical-align:middle; }
 .cmp-note { font-size:.84rem; color:var(--muted); margin:0 0 12px; padding:10px 12px; border-radius:12px; background:rgba(255,255,255,.65); border:1px solid var(--line); }
-""" + CSS_CHART_TOOLS
+""" + CSS_GESTION + CSS_CHART_TOOLS
 
 
 def _mail_js() -> str:
@@ -839,38 +840,37 @@ def _nav(active: str) -> str:
     """
 
 
-def _footer(extra: str = "") -> str:
+def _nav_gestion() -> str:
+    return """
+    <div class="topnav">
+      <div class="brand-row">
+        <img src="logo_adl.png" alt="ADL Diagnostic Chile" />
+        <div class="brand-text">Gestión <span>comercial</span></div>
+      </div>
+      <div class="nav-links">
+        <button type="button" class="chip" style="border-radius:999px;padding:9px 14px" onclick="adlLogout()">Salir</button>
+      </div>
+    </div>
+    """
+
+
+def _footer(extra: str = "", con_correo: bool = True) -> str:
     extra_html = f" · {extra}" if extra else ""
+    correo = (
+        '<div><button type="button" class="btn-mail-foot" onclick="solicitarActualizacion(this)">Solicitar actualización por correo</button></div>'
+        if con_correo
+        else ""
+    )
     return f"""
   <footer>
     ADL Diagnostic Chile{extra_html}
-    <div>
-      <button type="button" class="btn-mail-foot" onclick="solicitarActualizacion(this)">Solicitar actualización por correo</button>
-    </div>
+    {correo}
   </footer>
     """
 
 
-def render_dashboard(payload: dict) -> str:
-    data = json.dumps(payload, ensure_ascii=False)
-    tipo_colors = json.dumps(TIPO_COLOR, ensure_ascii=False)
-    tipo_labels = json.dumps(TIPO_LABEL, ensure_ascii=False)
-    return f"""<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>ADL · Dashboard Facturación</title>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-<script src="auth.js"></script>
-<style>{CSS}</style>
-</head>
-<body>
-<div class="wrap">
-  {_nav('dash')}
-
+def _filtros_dashboard() -> str:
+    return """
   <div class="filters">
     <div class="chip-row">
       <span class="chip-label">Tipo ingreso</span>
@@ -894,6 +894,84 @@ def render_dashboard(payload: dict) -> str:
       <label class="f">Fuente<div class="msel" id="f-fuente" data-empty="Todos"></div></label>
     </div>
   </div>
+"""
+
+
+def _filtros_gestion() -> str:
+    return """
+  <div class="filters">
+    <div class="chip-row">
+      <span class="chip-label">Tipo ingreso</span>
+      <div id="chips-tipo" style="display:contents">
+        <button type="button" class="chip" data-tipo="SDG">SDG</button>
+        <button type="button" class="chip" data-tipo="PVE">PVE</button>
+        <button type="button" class="chip" data-tipo="SCR">SCR</button>
+        <button type="button" class="chip" data-tipo="CAP">Capacitación</button>
+        <button type="button" class="chip" data-tipo="ATV">ATV</button>
+        <button type="button" class="chip" data-tipo="OTROS">Otros</button>
+      </div>
+      <div class="actions"><button class="btn ghost" id="btn-reset" type="button">Limpiar</button></div>
+    </div>
+    <p class="hint-multi">Puedes marcar varios tipos y varias opciones en cada filtro. Sin elegir = todos.</p>
+    <div class="filters-top">
+      <label class="f">Cliente<div class="msel" id="f-cliente" data-empty="Todos"></div></label>
+      <label class="f">Programa<div class="msel" id="f-programa" data-empty="Todos"></div></label>
+      <label class="f">Fuente<div class="msel" id="f-fuente" data-empty="Todos"></div></label>
+    </div>
+  </div>
+"""
+
+
+def _payload_gestion(payload: dict) -> dict:
+    """Solo los pendientes que usa la vista. El resto del dashboard no viaja en esta página."""
+    campos = (
+        "fuente", "id_caso", "cliente_corto", "programa", "tipo",
+        "monto", "periodo", "estado_venta", "fecha_venta",
+    )
+    ventas = []
+    for fila in payload.get("ventas") or []:
+        if fila.get("estado_venta") != "pendiente_facturar":
+            continue
+        ventas.append({campo: fila.get(campo) for campo in campos})
+    return {"generado": payload.get("generado"), "ventas": ventas}
+
+
+def render_dashboard(payload: dict, solo_gestion: bool = False) -> str:
+    if solo_gestion:
+        payload = _payload_gestion(payload)
+    data = json.dumps(payload, ensure_ascii=False)
+    tipo_colors = json.dumps(TIPO_COLOR, ensure_ascii=False)
+    tipo_labels = json.dumps(TIPO_LABEL, ensure_ascii=False)
+    titulo = "ADL · Gestión comercial" if solo_gestion else "ADL · Dashboard Facturación"
+    nav = _nav_gestion() if solo_gestion else _nav("dash")
+    filtros = _filtros_gestion() if solo_gestion else _filtros_dashboard()
+    charts = """<script src="chart.umd.min.js"></script>
+<script src="chartjs-plugin-datalabels.min.js"></script>""" if solo_gestion else """<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>"""
+    fuentes = "" if solo_gestion else '<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />'
+    acceso = """<script src="auth.js"></script>
+<script src="gestion_servidor.js"></script>"""
+    if solo_gestion:
+        scripts_head = acceso
+        scripts_antes = charts
+    else:
+        scripts_head = charts + "\n" + acceso
+        scripts_antes = ""
+    html = f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{titulo}</title>
+{fuentes}
+{scripts_head}
+<style>{CSS}</style>
+</head>
+<body>
+<div class="wrap">
+  {nav}
+
+  {filtros}
 
   <section class="kpis" id="kpis"></section>
 
@@ -901,6 +979,7 @@ def render_dashboard(payload: dict) -> str:
     <button class="active" data-tab="vista-ventas">Ventas / Tipo ingreso</button>
     <button data-tab="vista-empresas">Empresas</button>
     <button data-tab="vista-pendiente">Pendiente facturar</button>
+    <button data-tab="vista-gestion">Gestión comercial</button>
     <button data-tab="vista-detalle">Detalle</button>
   </div>
 
@@ -988,6 +1067,8 @@ def render_dashboard(payload: dict) -> str:
     </div>
   </section>
 
+  {html_seccion_gestion(solo_gestion)}
+
   <section id="vista-detalle" class="section">
       <div class="panel">
         <div class="panel-head">
@@ -1011,9 +1092,11 @@ def render_dashboard(payload: dict) -> str:
       </div>
   </section>
 
-  {_footer('actualizado <span id="gen"></span>')}
+  {html_modal_gestion()}
+  {_footer('actualizado <span id="gen"></span>', con_correo=not solo_gestion)}
 </div>
 
+{scripts_antes}
 <script>
 const RAW = {data};
 const TIPO_COLOR = {tipo_colors};
@@ -1524,8 +1607,14 @@ function renderDetalle(rows) {{
   );
 }}
 
+{js_gestion()}
 function refresh() {{
   destroyCharts();
+  if ({"true" if solo_gestion else "false"}) {{
+    renderGestion();
+    syncAllChartTables();
+    return;
+  }}
   const rows = applyFilters(RAW.ventas);
   renderKpis(rows);
   renderVentas(rows);
@@ -1533,6 +1622,7 @@ function refresh() {{
   renderPendiente(rows);
   renderFotosPendiente();
   renderCiclo();
+  renderGestion();
   renderDetalle(rows);
   syncAllChartTables();
 }}
@@ -1565,10 +1655,12 @@ document.getElementById('btn-reset').addEventListener('click', () => {{
   refresh();
 }});
 ['f-anio','f-mes','f-cliente','f-programa','f-estado','f-fuente'].forEach(id => {{
-  document.getElementById(id).addEventListener('change', refresh);
+  const filtro = document.getElementById(id);
+  if (filtro) filtro.addEventListener('change', refresh);
 }});
 
 fillFilters();
+bindGestion();
 document.getElementById('gen').textContent = RAW.generado;
 refresh();
 </script>
@@ -1576,6 +1668,24 @@ refresh();
 </body>
 </html>
 """
+    if solo_gestion:
+        html = _sin_otras_vistas(html)
+    return html
+
+
+def _sin_otras_vistas(html: str) -> str:
+    """El programa de gestión no incluye las otras vistas del dashboard."""
+    html = re.sub(r'\s*<section class="kpis" id="kpis"></section>', "", html, count=1)
+    html = re.sub(r'\s*<div class="tabs">.*?</div>', "", html, count=1, flags=re.S)
+    for sid in ("vista-ventas", "vista-empresas", "vista-pendiente", "vista-detalle"):
+        html = re.sub(
+            rf'\s*<section id="{sid}" class="section(?: active)?">.*?</section>',
+            "",
+            html,
+            count=1,
+            flags=re.S,
+        )
+    return html
 
 
 def render_reglas(generado: str) -> str:
@@ -1642,8 +1752,10 @@ def render_reglas(generado: str) -> str:
       <ul style="color:var(--muted);line-height:1.5">
         <li>Días = Fecha prefactura → Fecha factura (OC)</li>
         <li>Se calcula con los <strong>últimos 2 años</strong> (año actual y anterior), no con todo el histórico</li>
-        <li>Los gráficos de ciclo están en la hoja <strong>Pendiente facturar</strong></li>
+        <li>Los gráficos de ciclo histórico están en la hoja <strong>Pendiente facturar</strong></li>
         <li>Rápido ≤30 · Normal 31–60 · Lento 61–90 · Crítico &gt;90</li>
+        <li><strong>Gestión comercial</strong> no usa ese histórico. El promedio es solo lo que sigue en Falta OC/HES: días desde la prefactura hasta hoy, es decir la espera para pasar a Listo para facturar.</li>
+        <li>La tabla Cliente × rango de días parte ese pendiente en Al día (mes en curso), &lt;30, &lt;60, &lt;90 y ≥90. Al elegir una celda se ven los ID de facturación y se puede registrar la gestión.</li>
       </ul>
     </div>
     <div class="panel">
@@ -1727,6 +1839,12 @@ def main() -> None:
 
     print("Unificando ventas + tipos de ingreso...")
     ventas = construir_ventas_unificadas(oc, fac, mapa_prog, mapa)
+    oc_en_reporte = ventas[ventas["fuente"].astype(str).str.startswith("Registro comercial")]
+    if oc_en_reporte.empty:
+        print("ERROR: no se leyeron montos de OC Pendientes.")
+        print("El Excel cambio de columnas o la columna Total $ vino vacia.")
+        print("No se reescriben los dashboards.")
+        raise SystemExit(1)
 
     print("Fotos pendiente en blanco (día 28)...")
     fotos_pendiente = actualizar_fotos_pendiente(oc, ventas)
@@ -1776,6 +1894,11 @@ def main() -> None:
     ventas.to_csv(DIR_SALIDA / "ventas_unificadas.csv", index=False, encoding="utf-8-sig")
     ventas_fac.to_csv(DIR_SALIDA / "ventas_facturacion_excel.csv", index=False, encoding="utf-8-sig")
     (DIR_SALIDA / "dashboard_facturacion.html").write_text(render_dashboard(payload), encoding="utf-8")
+    carpeta_gestion = DIR_SALIDA.parent / "gestion comercial"
+    if (carpeta_gestion / "guardar_gestion_comercial.py").exists():
+        (carpeta_gestion / "gestion_comercial.html").write_text(
+            render_dashboard(payload, solo_gestion=True), encoding="utf-8"
+        )
     (DIR_SALIDA / "dashboard_facturacion_excel.html").write_text(
         render_dashboard_excel(payload_fac), encoding="utf-8"
     )
@@ -1790,7 +1913,22 @@ def main() -> None:
         .sort_values("sum", ascending=False)
         .to_string()
     )
+    pend = ventas[ventas["estado_venta"] == "pendiente_facturar"]
+    listo = ventas[ventas["estado_venta"] == "listo_para_facturar"]
+
+    def _miles(valor) -> str:
+        return f"{int(round(float(valor or 0))):,}".replace(",", ".")
+
+    resumen = (
+        f"Falta OC/HES: {len(pend)} docs, {_miles(pend['monto'].sum())} CLP. "
+        f"Listo para facturar: {len(listo)} docs, {_miles(listo['monto'].sum())} CLP. "
+        f"Filas OC en el reporte: {len(oc_en_reporte)}."
+    )
+    (DIR_SALIDA / "_resumen_git.txt").write_text(resumen + "\n", encoding="utf-8")
+    print(resumen)
     print(f"\nUnificado:     {DIR_SALIDA / 'dashboard_facturacion.html'}")
+    if (carpeta_gestion / "guardar_gestion_comercial.py").exists():
+        print(f"Gestión:       {carpeta_gestion / 'gestion_comercial.html'}")
     print(f"Solo factura:  {DIR_SALIDA / 'dashboard_facturacion_excel.html'}")
     print(f"Reglas:        {DIR_SALIDA / 'reglas.html'}")
 

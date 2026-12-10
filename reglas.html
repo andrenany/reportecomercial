@@ -237,6 +237,56 @@ table.pivot td.empty { color: #B0BEC5; }
 .swatch { display:inline-block; width:14px; height:14px; border-radius:4px; margin-right:6px; vertical-align:middle; }
 .cmp-note { font-size:.84rem; color:var(--muted); margin:0 0 12px; padding:10px 12px; border-radius:12px; background:rgba(255,255,255,.65); border:1px solid var(--line); }
 
+table.pivot td.g-cell { cursor: pointer; }
+table.pivot td.g-cell:hover { background: #FFF4EC; }
+table.pivot td.g-cell.sel, table.pivot td.g-cli.sel { background: #FFE4D0; box-shadow: inset 0 0 0 2px #F37021; }
+table.pivot td.g-cli { cursor: pointer; font-weight: 700; }
+table.pivot th.r-aldia { color: #1B7A52; }
+table.pivot th.r-d30 { color: #1D4E89; }
+table.pivot th.r-d60 { color: #8A6D1D; }
+table.pivot th.r-d90 { color: #9A3412; }
+table.pivot th.r-dmas { color: #9B1C1C; }
+.g-sub { display: block; font-size: .68rem; color: var(--muted); font-weight: 600; }
+#vista-gestion .g-tabla-wrap { overflow-x: auto; overflow-y: auto; max-height: 70vh; }
+#tabla-gestion { width: 100%; table-layout: fixed; }
+#tabla-gestion.pivot th, #tabla-gestion.pivot td { white-space: normal; min-width: 0; padding: 8px 4px; }
+#tabla-gestion.pivot th:first-child, #tabla-gestion.pivot td.g-cli { width: 20%; }
+#tabla-gestion.pivot th.num, #tabla-gestion.pivot td.num { width: 11.4%; min-width: 0; }
+.g-ids { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.g-id { font-family: ui-monospace, Consolas, monospace; font-size: .78rem; background: #EAF0F6; color: var(--adl-navy); border-radius: 8px; padding: 3px 7px; }
+.g-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.g-msg { min-height: 1.2em; font-size: .82rem; margin: 8px 0 0; font-weight: 600; }
+.g-msg.ok { color: #1B7A52; }
+.g-msg.err { color: #9B1C1C; }
+.g-modal[hidden] { display: none !important; }
+.g-modal { position: fixed; inset: 0; z-index: 90; background: rgba(15,42,64,.45); display: flex; align-items: center; justify-content: center; padding: 18px; }
+#modal-gestion { z-index: 100; }
+.g-card { width: min(680px, 100%); max-height: min(92vh, 860px); overflow: auto; background: #fff; border-radius: 18px; padding: 18px 18px 16px; box-shadow: 0 24px 60px rgba(0,42,74,.28); }
+.g-card-sel { width: min(980px, 100%); }
+.g-card h2 { margin: 0 0 4px; }
+.g-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 700px) { .g-grid { grid-template-columns: 1fr; } }
+.g-field { display: flex; flex-direction: column; gap: 6px; font-size: .72rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.g-field.full { grid-column: 1 / -1; }
+.g-field input, .g-field select, .g-field textarea { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: .92rem; color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-family: inherit; background: #fff; }
+.g-field textarea { min-height: 72px; resize: vertical; }
+.g-field input[readonly] { background: #F4F8FB; }
+.g-radios { display: flex; flex-wrap: wrap; gap: 8px; }
+.g-radios label { display: flex; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font-weight: 650; font-size: .84rem; color: var(--ink); background: #F4F8FB; border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+.g-caras { display: flex; flex-wrap: wrap; gap: 8px; }
+.g-cara {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  min-width: 76px; padding: 8px 8px 7px; border-radius: 16px;
+  border: 1px solid var(--line); background: #fff; cursor: pointer;
+  text-transform: none; letter-spacing: 0; font-weight: 700; font-size: .72rem; color: var(--adl-navy);
+}
+.g-cara input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.g-cara .g-emoji { font-size: 1.85rem; line-height: 1; }
+.g-cara:hover { border-color: var(--adl-orange); transform: translateY(-1px); }
+.g-cara:has(input:checked) { border-color: var(--adl-orange); background: #FFF4EC; box-shadow: 0 0 0 2px rgba(243,112,33,.28); }
+#g-compromiso-fecha[hidden] { display: none !important; }
+.g-card .g-actions { justify-content: flex-end; }
+
 .filters .hint-multi {
   font-size: .72rem; color: var(--muted); margin: 0 0 10px; line-height: 1.35;
 }
@@ -408,7 +458,7 @@ table.pivot td.empty { color: #B0BEC5; }
       </div>
     </div>
     
-  <p class="hero-mini">Reglas de negocio del dashboard · actualizado 2026-12-02 15:03</p>
+  <p class="hero-mini">Reglas de negocio del dashboard · actualizado 2026-12-10 09:45</p>
   <div class="rule-grid">
     <div class="panel">
       <h2>Fuentes (solo lectura)</h2>
@@ -448,8 +498,10 @@ table.pivot td.empty { color: #B0BEC5; }
       <ul style="color:var(--muted);line-height:1.5">
         <li>Días = Fecha prefactura → Fecha factura (OC)</li>
         <li>Se calcula con los <strong>últimos 2 años</strong> (año actual y anterior), no con todo el histórico</li>
-        <li>Los gráficos de ciclo están en la hoja <strong>Pendiente facturar</strong></li>
+        <li>Los gráficos de ciclo histórico están en la hoja <strong>Pendiente facturar</strong></li>
         <li>Rápido ≤30 · Normal 31–60 · Lento 61–90 · Crítico &gt;90</li>
+        <li><strong>Gestión comercial</strong> no usa ese histórico. El promedio es solo lo que sigue en Falta OC/HES: días desde la prefactura hasta hoy, es decir la espera para pasar a Listo para facturar.</li>
+        <li>La tabla Cliente × rango de días parte ese pendiente en Al día (mes en curso), &lt;30, &lt;60, &lt;90 y ≥90. Al elegir una celda se ven los ID de facturación y se puede registrar la gestión.</li>
       </ul>
     </div>
     <div class="panel">
@@ -502,9 +554,7 @@ table.pivot td.empty { color: #B0BEC5; }
   
   <footer>
     ADL Diagnostic Chile · página de reglas
-    <div>
-      <button type="button" class="btn-mail-foot" onclick="solicitarActualizacion(this)">Solicitar actualización por correo</button>
-    </div>
+    <div><button type="button" class="btn-mail-foot" onclick="solicitarActualizacion(this)">Solicitar actualización por correo</button></div>
   </footer>
     
 </div>

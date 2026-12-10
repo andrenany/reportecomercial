@@ -1,0 +1,1 @@
+window.GESTION_SERVIDOR = "http://192.168.10.5:8766";

@@ -4,6 +4,9 @@ credenciales.env
 usuarios.txt
 alertas_correo.env
 alertas_correo_estado.json
+gestiones_comerciales.env
+gestiones_comerciales.xlsx
+gestiones_comerciales.jsonl
 .env
 .env.*
 
@@ -16,6 +19,7 @@ servidor_red.log
 
 # CSV intermedios (se regeneran)
 *.csv
+_resumen_git.txt
 
 # OS
 Thumbs.db

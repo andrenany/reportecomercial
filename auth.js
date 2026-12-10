@@ -9,6 +9,8 @@ const ADL_USERS = {
   pve: "9b6e87a73b9ccd9b31fa282fe9340ac3d5a76ea1b112c8d962b07ddfcd9c66ab",
   pveaysen: "aaf04b18ddf583b1ae12d45b0818e34b07211bf2f0707ba3bd9ac5809fb362f8",
   pvevillarrica: "2b7b82d7ed6ace8c719365c027543a7872183b87602831f09142a89b0cea19ef",
+  asistenta: "bd4ea393e02cb939daea3a5fc141a10d82b8236cb0bba324cf8f35072f661eae",
+  paola: "6a2147d3436d6db1ad53bb63deeb55ca60bff47c6346a4283fe1b812a42af227",
 };
 
 /** Roles: full = todo el dashboard; calendario = solo calendario veterinarios */
@@ -19,6 +21,8 @@ const ADL_ROLES = {
   pve: "calendario",
   pveaysen: "calendario",
   pvevillarrica: "calendario",
+  asistenta: "gestion",
+  paola: "gestion",
 };
 
 /** Sedes que puede ver el usuario. Sin entrada = todas. */
@@ -30,6 +34,7 @@ const ADL_SEDES = {
 const ADL_HOME = {
   full: "dashboard_facturacion.html",
   calendario: "consulta_facturacion.html",
+  gestion: "http://192.168.10.5:8766/gestion_comercial.html",
 };
 
 async function adlHash(user, pass) {
@@ -114,6 +119,11 @@ function adlRequireLogin() {
   // Usuario PVE: solo puede estar en consulta facturación (calendario)
   if (role === "calendario" && path !== "consulta_facturacion.html") {
     location.replace("consulta_facturacion.html");
+    return;
+  }
+  // Asistenta y Paola: solo la vista de gestión comercial
+  if (role === "gestion") {
+    location.replace("http://192.168.10.5:8766/gestion_comercial.html");
   }
 }
 

@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ADL · Acceso reporte comercial</title>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --navy: #003E6D;
@@ -93,6 +92,8 @@
       // PVE no puede ir a otras páginas aunque venga ?next=
       if (role === "calendario") {
         location.replace("consulta_facturacion.html");
+      } else if (role === "gestion") {
+        location.replace("http://192.168.10.5:8766/gestion_comercial.html");
       } else {
         location.replace(q || adlHomeFor(role));
       }
@@ -112,6 +113,8 @@
       const q = new URLSearchParams(location.search).get("next");
       if (role === "calendario") {
         location.replace("consulta_facturacion.html");
+      } else if (role === "gestion") {
+        location.replace("http://192.168.10.5:8766/gestion_comercial.html");
       } else {
         location.replace(q || adlHomeFor(role));
       }

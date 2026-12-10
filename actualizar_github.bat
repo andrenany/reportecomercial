@@ -15,7 +15,9 @@ echo   - Consulta facturacion: serie, casos, facturas y calendario veterinario
 echo     ^(planilla: CO km, aumentos UF, otros CO y tabla del mes^)
 echo   - Resumen cantidad y proyeccion Prophet
 echo.
-echo  No sube: credenciales.env ni temporales de Excel ^(~$^)
+echo  No sube: credenciales.env, correos ni temporales de Excel ^(~$^)
+echo  Si el Excel de OC no trae montos, se detiene y no sube el dashboard vacio.
+echo  El commit deja anotado cuantos docs y cuanto CLP quedaron en Falta OC/HES.
 echo.
 
 where python >nul 2>&1
@@ -71,31 +73,49 @@ if errorlevel 1 (
 
 echo.
 echo 3^) Preparando commit ^(sin secretos ni temporales^)...
+if not exist "_resumen_git.txt" (
+  echo ERROR: no quedo el resumen de OC. No se sube.
+  pause
+  exit /b 1
+)
+set "RESUMEN="
+set /p RESUMEN=<_resumen_git.txt
+if "%RESUMEN%"=="" (
+  echo ERROR: el resumen de OC llego vacio. No se sube.
+  pause
+  exit /b 1
+)
+echo    %RESUMEN%
+
 git add -A
-git reset HEAD -- credenciales.env sql_config.local.json .env 2>nul
+git reset HEAD -- credenciales.env sql_config.local.json .env usuarios.txt alertas_correo.env alertas_correo_estado.json _resumen_git.txt 2>nul
 for /f "delims=" %%F in ('git ls-files "*~$*"') do git rm --cached --ignore-unmatch -- "%%F"
 git status --short
 
 git diff --cached --quiet
 if %errorlevel%==0 (
   echo No hay cambios para subir. La informacion regenerada ya estaba al dia.
+  del /q _resumen_git.txt 2>nul
   pause
   exit /b 0
 )
 
-git commit -m "Actualiza dashboards, consulta de facturacion con calendario y planilla, y resumen cantidad"
+git commit -m "Actualiza dashboards, consulta de facturacion con calendario y planilla, y resumen cantidad" -m "%RESUMEN%"
 if errorlevel 1 (
   echo ERROR en commit.
   pause
   exit /b 1
 )
+del /q _resumen_git.txt 2>nul
 
 echo.
 echo 4^) Subiendo a GitHub...
 git push -u origin main
 if errorlevel 1 (
   echo.
-  echo ERROR al push. Revisa login de GitHub ^(Git Credential Manager^).
+  echo ERROR al push.
+  echo Si dice "Could not resolve host", fallo la red o el DNS, no el usuario.
+  echo Si pide clave, revisa el login de GitHub ^(Git Credential Manager^).
   pause
   exit /b 1
 )
