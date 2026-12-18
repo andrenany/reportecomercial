@@ -13,11 +13,13 @@ echo  Se actualiza la informacion y el codigo:
 echo   - Dashboard unificado, Solo facturacion, Reglas y fotos de pendiente
 echo   - Consulta facturacion: serie, casos, facturas y calendario veterinario
 echo     ^(planilla: CO km, aumentos UF, otros CO y tabla del mes^)
-echo   - Resumen cantidad y proyeccion Prophet
+echo   - Resumen cantidad: medida del Power BI ^(Cantidad de analisis ACT^)
+echo     Lee Dashboard ADL Diagnostic.pbix y no lo modifica. Proyeccion Prophet.
 echo.
 echo  No sube: credenciales.env, correos ni temporales de Excel ^(~$^)
 echo  Si el Excel de OC no trae montos, se detiene y no sube el dashboard vacio.
 echo  El commit deja anotado cuantos docs y cuanto CLP quedaron en Falta OC/HES.
+echo  Sin credenciales.env no se actualiza la consulta. El resumen no usa SQL.
 echo.
 
 where python >nul 2>&1
@@ -46,10 +48,10 @@ if errorlevel 1 (
 )
 
 echo.
-echo 2^) Reportes SQL ^(FVivaldi y planilla de costos^)...
+echo 2^) Consulta de facturacion desde SQL...
 if not exist "credenciales.env" (
   echo ERROR: falta credenciales.env en esta carpeta.
-  echo Sin ese archivo no se actualiza consulta ni resumen cantidad.
+  echo Sin ese archivo no se actualiza la consulta de facturacion.
   pause
   exit /b 1
 )
@@ -62,17 +64,26 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo    Resumen cantidad + proyeccion Prophet...
+
+echo.
+echo 3^) Resumen cantidad desde el Power BI...
+if not exist "c:\Users\jpaillaguala\Escritorio\ADL\PowerBI\Dashboard ADL Diagnostic.pbix" (
+  echo ERROR: no esta el archivo Power BI.
+  echo c:\Users\jpaillaguala\Escritorio\ADL\PowerBI\Dashboard ADL Diagnostic.pbix
+  pause
+  exit /b 1
+)
+echo    Lee el .pbix ^(no lo modifica^) y reproyecta con Prophet.
 %PY% -u generar_resumen_cantidad.py
 if errorlevel 1 (
-  echo ERROR al generar resumen_cantidad.html ^(SQL / Prophet^).
-  echo Revisa red / credenciales.env / Prophet.
+  echo ERROR al generar resumen_cantidad.html.
+  echo Revisa el .pbix, que pbixray este instalado y Prophet.
   pause
   exit /b 1
 )
 
 echo.
-echo 3^) Preparando commit ^(sin secretos ni temporales^)...
+echo 4^) Preparando commit ^(sin secretos ni temporales^)...
 if not exist "_resumen_git.txt" (
   echo ERROR: no quedo el resumen de OC. No se sube.
   pause
@@ -109,7 +120,7 @@ if errorlevel 1 (
 del /q _resumen_git.txt 2>nul
 
 echo.
-echo 4^) Subiendo a GitHub...
+echo 5^) Subiendo a GitHub...
 git push -u origin main
 if errorlevel 1 (
   echo.

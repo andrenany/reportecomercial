@@ -2,10 +2,10 @@
 """
 Replica la página Power BI «Resumen Cantidad» (solo lectura).
 
-No modifica el .pbix. Fuente SQL: dbo.vw_FVivaldiWebSalud (credenciales.env).
+No modifica el .pbix. Lee el modelo ya importado en Dashboard ADL Diagnostic.pbix.
 
 Filtros de UI: empresa, sede, unidad, calendario (año/mes), programa, técnica acortada.
-Cantidad = SUM(fac_n_analisis) por fecha_recepcion.
+Cantidad = medida Power BI «Cantidad de análisis ACT». No usa fac_n_analisis.
 """
 from __future__ import annotations
 
@@ -20,14 +20,34 @@ from pathlib import Path
 import pandas as pd
 
 from chart_tools import CSS_CHART_TOOLS, JS_CHART_TOOLS, panel_chart
-from generar_consulta_facturacion import cargar_credenciales, conectar
 
 logging.getLogger("prophet").setLevel(logging.ERROR)
 logging.getLogger("cmdstanpy").setLevel(logging.ERROR)
 
 BASE_DIR = Path(__file__).resolve().parent
 OUT_HTML = BASE_DIR / "resumen_cantidad.html"
-VISTA = "dbo.vw_FVivaldiWebSalud"
+PBIX_PATH = Path(r"c:\Users\jpaillaguala\Escritorio\ADL\PowerBI\Dashboard ADL Diagnostic.pbix")
+CULTIVOS_SIN_ANTIBIOGRAMA = frozenset({
+    "Cultivo agua dulce",
+    "Cultivo especial para hongos",
+    "Cultivo especial Renibacterium salmoninarum",
+    "Cultivo especial Piscirickettsia salmonis",
+    "Cultivo agua dulce (SHIEH)",
+    "Cultivo agua mar",
+    "Cultivo bacteriano",
+})
+CIM_SIN_ANTIBIOGRAMA = frozenset({
+    "CIM Piscirickettsia salmonis",
+    "CIM y CBM",
+    "Identificación bacteriana mediante PCR",
+})
+RECUENTOS_SIN_ANTIBIOGRAMA = frozenset({
+    "Recuento bácteriológico de superficie",
+    "Recuento Microbiológico Agua de Mar",
+    "Recuento Microbiológico Agua Dulce",
+    "Recuento Tenacibaculum",
+})
+TECNICAS_CHECK_PLACAS = CULTIVOS_SIN_ANTIBIOGRAMA | CIM_SIN_ANTIBIOGRAMA | RECUENTOS_SIN_ANTIBIOGRAMA
 
 MES_NOM = [
     "", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -41,14 +61,17 @@ REGLAS_HTML = """
       <p class="desc" style="margin:0 0 8px">Criterios de esta página. Réplica de Power BI «Resumen Cantidad»; el archivo .pbix no se modifica.</p>
       <h4>De dónde salen los datos</h4>
       <ul>
-        <li>Servidor SQL <code>192.168.10.5</code>, base <code>ControlDeGestion</code>, vista <code>dbo.vw_FVivaldiWebSalud</code> (solo lectura, mismas credenciales que el resto del reporte).</li>
-        <li>La página Power BI usa además el modelo de diagnóstico en <code>LaboratorioADL</code> (vistas <code>WEB_Analista_BMolecularDET</code>, <code>WEB_Analista_Recepcion</code>, <code>WEB_Analista_BacteriologiaRESULTADO</code>). El usuario SQL de este reporte no tiene SELECT ahí; por eso aquí se lee FVivaldi.</li>
-        <li>Fecha de calendario = <code>fecha_recepcion</code> (día/mes/año). Serie desde 2017.</li>
+        <li>Modelo del archivo <code>Dashboard ADL Diagnostic.pbix</code> (tablas Datos Biología Molecular, Datos Bacteriología y Datos Recepción). El archivo no se modifica.</li>
+        <li>Esas tablas son las que usa la medida. No se usa <code>fac_n_analisis</code> ni el estado de la factura.</li>
+        <li>Fecha de calendario = <code>F.Recepción</code>. Serie desde 2017. La técnica en blanco no entra.</li>
       </ul>
       <h4>Cómo se cuenta un análisis</h4>
       <ul>
-        <li><strong>Cantidad de análisis</strong> = suma de <code>fac_n_analisis</code> de cada fila. No es el recuento de filas ni de casos.</li>
-        <li>Una misma recepción puede aportar más de un análisis si <code>fac_n_analisis</code> &gt; 1.</li>
+        <li>Se usa la medida <strong>Cantidad de análisis ACT</strong>, sumando las mismas partes que el DAX.</li>
+        <li><strong>Biología molecular:</strong> una unidad por cada fila con técnica. <strong>ATBPlex:</strong> la suma de pooles de recepción.</li>
+        <li><strong>Bacteriología:</strong> la suma de placas. Cultivos, CIM, identificación bacteriana por PCR y recuentos suman además la cantidad de recepción cuando Check Placas = 1.</li>
+        <li><strong>Microscopía, cultivo celular y derivaciones</strong> (histopatología ya va dentro de derivaciones): la cantidad de recepción de esa sección.</li>
+        <li>No entran costo operativo, anatomía patológica, I+D, proteómica, ATL ni PVE.</li>
         <li>Periodo actual = filtros de calendario (año/mes) + empresa + sede + unidad + programa + técnica acortada.</li>
         <li>Periodo anterior = mismos meses, un año antes. Si no eliges mes y el año actual llega p. ej. hasta septiembre, el anterior es enero–septiembre del año previo (no el año completo).</li>
         <li>Variación = actual − anterior. % variación = variación / anterior.</li>
@@ -57,12 +80,12 @@ REGLAS_HTML = """
       </ul>
       <h4>Filtros de esta página</h4>
       <ul>
-        <li><strong>Empresa</strong> ← <code>nombre_empresaservicios</code> (en el BI: E.Facturar).</li>
-        <li><strong>Sede</strong> ← <code>nombre_lugaranalisis</code> (Puerto Montt, Aysén, Villarrica…).</li>
-        <li><strong>Unidad</strong> ← <code>nombre_seccion</code> (Biología molecular, bacteriología, microscopía, costo operativo, etc.).</li>
-        <li><strong>Calendario</strong> ← año y mes de <code>fecha_recepcion</code>. Vacío = todos.</li>
-        <li><strong>Programa</strong> ← <code>nombre_programa</code>.</li>
-        <li><strong>Técnica (acortada)</strong> ← <code>nombre_tecnica</code> sin el prefijo RT-PCR / PCR (mismo criterio del campo Power BI «Técnica Acortada»). Ej.: <em>RT-PCR ISAV</em> → <em>ISAV</em>.</li>
+        <li><strong>Empresa</strong> ← E.Facturar.</li>
+        <li><strong>Sede</strong> ← Sede (Puerto Montt, Aysén, Villarrica…).</li>
+        <li><strong>Unidad</strong> ← sección de la medida. Histopatología se muestra como Derivaciones.</li>
+        <li><strong>Calendario</strong> ← año y mes de F.Recepción. Vacío = todos.</li>
+        <li><strong>Programa</strong> ← nombre de programa (en molecular y bacteriología, a partir de la sigla).</li>
+        <li><strong>Técnica (acortada)</strong> ← técnica sin el prefijo RT-PCR / PCR. Ej.: <em>RT-PCR ISAV</em> → <em>ISAV</em>.</li>
         <li>Multi-selección: vacío = todos los valores (salvo las exclusiones fijas de abajo).</li>
       </ul>
     </div>
@@ -74,14 +97,16 @@ REGLAS_HTML = """
           <li><code>ADL Diagnostic Chile Ltda.</code></li>
           <li><code>ADL Diagnostic Chile SpA</code></li>
         </ul>
-        <p class="desc" style="margin-top:10px">En SQL se aplica como nombre de empresa que contiene «ADL Diagnostic».</p>
+        <p class="desc" style="margin-top:10px">Se excluye toda empresa cuyo nombre contiene «ADL Diagnostic».</p>
       </div>
       <div class="panel rules-box" style="margin:0">
         <h3>Qué entra en la cantidad</h3>
         <ul>
-          <li>Entran todas las secciones/unidades de FVivaldi salvo las exclusiones de empresa y ELF: diagnóstico, microscopía, histopatología, costo operativo, I+D, etc., si tienen <code>fac_n_analisis</code>.</li>
-          <li>En el BI la medida <em>Cantidad de análisis ACT</em> es más restrictiva: cuenta técnicas de Biología Molecular + placas de bacteriología + recepción (ATBPlex, CIM/cultivos/recuentos sin antibiograma, derivaciones, cultivo celular y microscopía). No suma histopatología ni costo operativo.</li>
-          <li>Esta página, al usar FVivaldi, puede dar un total distinto al del BI.</li>
+          <li><strong>Biología molecular:</strong> cada resultado con técnica, más los pooles de ATBPlex.</li>
+          <li><strong>Bacteriología:</strong> placas, más cantidad de recepción en cultivos, CIM, identificación y recuentos cuando Check Placas = 1.</li>
+          <li><strong>Microscopía</strong> y <strong>cultivo celular:</strong> cantidad de recepción de la sección.</li>
+          <li><strong>Derivaciones:</strong> cantidad de recepción de la sección (incluye histopatología).</li>
+          <li>Quedan fuera: costo operativo, anatomía patológica/GEM, investigación y desarrollo, laboratorio I+D, proteómica, ATL y PVE.</li>
         </ul>
       </div>
     </div>
@@ -124,7 +149,7 @@ REGLAS_HTML = """
         <li>Bajo estas reglas: ELF por sede y ELF por sede×mes. Entran técnicas cuyo nombre contiene ELF, <strong>excepto</strong> las Multiplex.</li>
         <li>Hoja <strong>Proyección</strong>: algoritmo Prophet (Meta) sobre la serie mensual sin ELF ni empresas ADL. Filtros por sede y programa. Vacío = modelo del total; con selección = modelo de esa corte (si hay varios, se suman).</li>
         <li>Cada gráfico: vista tabla, copiar y descargar Excel. El botón verde baja todas las tablas visibles de análisis (incluye ELF).</li>
-        <li>Para refrescar datos y reproyectar: <code>python generar_resumen_cantidad.py</code> (solo lectura SQL).</li>
+        <li>Para refrescar datos y reproyectar: <code>python generar_resumen_cantidad.py</code> (lee el .pbix, no lo modifica).</li>
       </ul>
     </div>
   </section>
@@ -328,37 +353,147 @@ def proyectar_cantidad(filas_main: list, dims: dict, anio_objetivo: int) -> dict
     return base
 
 
-def consultar_cantidad(cur, vista: str) -> dict:
-    if vista.lower() not in {VISTA.lower(), "dbo.vw_fvivaldiwebsalud"}:
-        raise ValueError(f"Vista no permitida: {vista}")
+def _texto(serie: pd.Series) -> pd.Series:
+    return serie.astype("string").str.strip()
+
+
+def _tecnica_informada(serie: pd.Series) -> pd.Series:
+    t = _texto(serie)
+    vacia = t.isna() | t.eq("") | t.str.lower().isin(["nan", "none", "<na>", "(en blanco)"])
+    return t.mask(vacia)
+
+
+def _etiqueta(serie: pd.Series, vacio: str) -> pd.Series:
+    t = _texto(serie)
+    vacia = t.isna() | t.eq("") | t.str.lower().isin(["nan", "none", "<na>"])
+    return t.mask(vacia, vacio)
+
+
+def _mapa_programa(modelo) -> dict[str, str]:
+    prog = modelo.get_table("Programa", columns=["nombre_programa", "Sigla programa"])
+    mapa: dict[str, str] = {}
+    for sigla, nombre in zip(_texto(prog["Sigla programa"]), _texto(prog["nombre_programa"])):
+        if not sigla or not nombre:
+            continue
+        if str(sigla).lower() in {"nan", "none", "<na>"} or str(nombre).lower() in {"nan", "none", "<na>"}:
+            continue
+        mapa.setdefault(str(sigla), str(nombre))
+    return mapa
+
+
+def _programa_por_sigla(siglas: pd.Series, mapa: dict[str, str]) -> pd.Series:
+    s = _texto(siglas)
+    nombre = s.map(mapa)
+    return _etiqueta(nombre.fillna(s), "(sin programa)")
+
+
+def _bloque(df: pd.DataFrame, unidad, columna_n: str, programa: pd.Series) -> pd.DataFrame | None:
+    if df.empty:
+        return None
+    tecnica = _tecnica_informada(df["Técnica"])
+    empresa = _texto(df["E.Facturar"])
+    sede = _texto(df["Sede"])
+    fecha = pd.to_datetime(df["F.Recepción"], errors="coerce")
+    n = pd.to_numeric(df[columna_n], errors="coerce")
+    if isinstance(unidad, str):
+        unidad_s = pd.Series(unidad, index=df.index)
+    else:
+        unidad_s = unidad
+    ok = tecnica.notna() & fecha.notna() & (fecha >= "2017-01-01") & n.notna() & (n != 0)
+    ok &= ~empresa.fillna("").str.contains("ADL Diagnostic", case=False, na=False)
+    if not bool(ok.any()):
+        return None
+    return pd.DataFrame({
+        "anio": fecha[ok].dt.year.astype(int).to_numpy(),
+        "mes": fecha[ok].dt.month.astype(int).to_numpy(),
+        "empresa": _etiqueta(empresa, "(sin empresa)")[ok].to_numpy(),
+        "sede": _etiqueta(sede, "(sin sede)")[ok].to_numpy(),
+        "unidad": unidad_s[ok].astype("string").to_numpy(),
+        "programa": programa[ok].astype("string").to_numpy(),
+        "tecnica": tecnica[ok].to_numpy(),
+        "n": n[ok].astype(float).to_numpy(),
+    })
+
+
+def consultar_cantidad() -> dict:
+    if not PBIX_PATH.is_file():
+        raise FileNotFoundError(f"No está el modelo Power BI: {PBIX_PATH}")
+
+    from pbixray import PBIXRay
+
+    print(f"  · leyendo {PBIX_PATH.name} (el archivo no se modifica)...")
+    modelo = PBIXRay(str(PBIX_PATH))
+    mapa_prog = _mapa_programa(modelo)
+    partes: list[pd.DataFrame] = []
+
+    print("  · biología molecular (una unidad por resultado)...")
+    bm = modelo.get_table(
+        "Datos Biología Molecular",
+        columns=["Técnica", "F.Recepción", "E.Facturar", "Sede", "Sigla programa"],
+    )
+    bm["_n"] = 1
+    bloque = _bloque(bm, "BIOLOGIA MOLECULAR", "_n", _programa_por_sigla(bm["Sigla programa"], mapa_prog))
+    if bloque is not None:
+        partes.append(bloque)
+    del bm
+
+    print("  · bacteriología (placas)...")
+    bac = modelo.get_table(
+        "Datos Bacteriología",
+        columns=["Técnica", "F.Recepción", "E.Facturar", "Sede", "Sigla programa", "Placas"],
+    )
+    bloque = _bloque(bac, "BACTERIOLOGIA Y MICOLOGIA", "Placas", _programa_por_sigla(bac["Sigla programa"], mapa_prog))
+    if bloque is not None:
+        partes.append(bloque)
+    del bac
+
+    print("  · recepción (pooles, check placas, microscopía, cultivo celular, derivaciones)...")
+    rec = modelo.get_table(
+        "Datos Recepción",
+        columns=[
+            "Técnica", "Sección", "F.Recepción", "E.Facturar", "Sede", "Programa",
+            "Cantidad análisis", "Check Placas", "PoolNPooles",
+        ],
+    )
+    tecnica = _tecnica_informada(rec["Técnica"])
+    seccion = _texto(rec["Sección"]).str.upper()
+    programa = _etiqueta(rec["Programa"], "(sin programa)")
+    check = pd.to_numeric(rec["Check Placas"], errors="coerce")
+
+    atb = tecnica.eq("ATBPlex")
+    bloque = _bloque(rec.loc[atb], "BIOLOGIA MOLECULAR", "PoolNPooles", programa.loc[atb])
+    if bloque is not None:
+        partes.append(bloque)
+
+    extra = check.eq(1) & tecnica.isin(TECNICAS_CHECK_PLACAS)
+    bloque = _bloque(rec.loc[extra], "BACTERIOLOGIA Y MICOLOGIA", "Cantidad análisis", programa.loc[extra])
+    if bloque is not None:
+        partes.append(bloque)
+
+    for nombre_sec, unidad in (
+        ("DERIVACIONES", "DERIVACIONES"),
+        ("HISTOPATOLOGIA", "DERIVACIONES"),
+        ("CULTIVO CELULAR", "CULTIVO CELULAR"),
+        ("MICROSCOPIA", "MICROSCOPIA"),
+    ):
+        mask = seccion.eq(nombre_sec)
+        bloque = _bloque(rec.loc[mask], unidad, "Cantidad análisis", programa.loc[mask])
+        if bloque is not None:
+            partes.append(bloque)
+    del rec
+
+    if not partes:
+        raise RuntimeError("El modelo Power BI no devolvió filas para la medida.")
 
     print("  · cubo cantidad (año×mes×empresa×sede×unidad×programa×técnica)...")
-    cur.execute(
-        f"""
-        SELECT
-            YEAR(TRY_CONVERT(date, fecha_recepcion, 103)) AS anio,
-            MONTH(TRY_CONVERT(date, fecha_recepcion, 103)) AS mes,
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_empresaservicios)), ''), '(sin empresa)') AS empresa,
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_lugaranalisis)), ''), '(sin sede)') AS sede,
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_seccion)), ''), '(sin unidad)') AS unidad,
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_programa)), ''), '(sin programa)') AS programa,
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_tecnica)), ''), '(sin tecnica)') AS tecnica,
-            SUM(CAST(ISNULL(fac_n_analisis, 0) AS FLOAT)) AS n
-        FROM {vista}
-        WHERE TRY_CONVERT(date, fecha_recepcion, 103) IS NOT NULL
-          AND TRY_CONVERT(date, fecha_recepcion, 103) >= '2017-01-01'
-          AND ISNULL(nombre_empresaservicios, '') NOT LIKE '%ADL Diagnostic%'
-        GROUP BY
-            YEAR(TRY_CONVERT(date, fecha_recepcion, 103)),
-            MONTH(TRY_CONVERT(date, fecha_recepcion, 103)),
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_empresaservicios)), ''), '(sin empresa)'),
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_lugaranalisis)), ''), '(sin sede)'),
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_seccion)), ''), '(sin unidad)'),
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_programa)), ''), '(sin programa)'),
-            ISNULL(NULLIF(LTRIM(RTRIM(nombre_tecnica)), ''), '(sin tecnica)')
-        """
+    todo = pd.concat(partes, ignore_index=True)
+    del partes
+    todo = (
+        todo.groupby(["anio", "mes", "empresa", "sede", "unidad", "programa", "tecnica"], as_index=False)["n"]
+        .sum()
     )
-    cols = [c[0] for c in cur.description]
+    todo = todo[todo["n"] != 0]
+
     dims = {
         "e": [], "s": [], "u": [], "p": [], "t": [],
         "_map": {"e": {}, "s": {}, "u": {}, "p": {}, "t": {}},
@@ -366,30 +501,29 @@ def consultar_cantidad(cur, vista: str) -> dict:
     rows = []
     elf_rows = []
     anios = set()
-    for raw in cur.fetchall():
-        rec = {c: serializar(v) for c, v in zip(cols, raw)}
-        anio = rec.get("anio")
-        mes = rec.get("mes")
-        if not anio or not mes:
+    for rec in todo.itertuples(index=False):
+        anio = int(rec.anio)
+        mes = int(rec.mes)
+        n = float(rec.n)
+        tecnica = nz(rec.tecnica, "(sin tecnica)")
+        if tecnica in {"(sin tecnica)", "(en blanco)"}:
             continue
-        n = rec.get("n") or 0
-        tecnica = nz(rec.get("tecnica"), "(sin tecnica)")
         fila = [
-            int(anio),
-            int(mes),
-            internar(dims, "e", nz(rec.get("empresa"), "(sin empresa)")),
-            internar(dims, "s", nz(rec.get("sede"), "(sin sede)")),
-            internar(dims, "u", nz(rec.get("unidad"), "(sin unidad)")),
-            internar(dims, "p", nz(rec.get("programa"), "(sin programa)")),
+            anio,
+            mes,
+            internar(dims, "e", nz(rec.empresa, "(sin empresa)")),
+            internar(dims, "s", nz(rec.sede, "(sin sede)")),
+            internar(dims, "u", nz(rec.unidad, "(sin unidad)")),
+            internar(dims, "p", nz(rec.programa, "(sin programa)")),
             internar(dims, "t", tecnica),
-            int(round(float(n))),
+            int(round(n)),
         ]
         if es_elf(tecnica):
             if not es_elf_multiplex(tecnica):
                 elf_rows.append(fila)
             continue
         rows.append(fila)
-        anios.add(int(anio))
+        anios.add(anio)
 
     dims["ta"] = [tecnica_acortada(x) for x in dims["t"]]
     del dims["_map"]
@@ -661,7 +795,7 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
   <div class="subhead">
     <div>
       <h2>Resumen cantidad</h2>
-      <p>Vista SQL · vw_FVivaldiWebSalud · cantidad = fac_n_analisis · fecha de recepción</p>
+      <p>Power BI · cantidad = medida «Cantidad de análisis ACT» · fecha de recepción</p>
     </div>
     <div class="meta" id="meta"></div>
   </div>
@@ -735,7 +869,7 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
       </ul>
       <h4>Cómo se construye la serie y se proyecta</h4>
       <ul>
-        <li>Fuente: suma mensual de <code>fac_n_analisis</code> por <code>fecha_recepcion</code>, desde 2017. Se excluyen técnicas ELF y empresas cuyo nombre contiene «ADL Diagnostic».</li>
+        <li>Fuente: suma mensual de la medida Cantidad de análisis ACT por F.Recepción, desde 2017. Se excluyen técnica en blanco, técnicas ELF y empresas cuyo nombre contiene «ADL Diagnostic».</li>
         <li>Se agrupa al primer día de cada mes. Hace falta un mínimo de <strong>24 meses</strong> con dato para entrenar; si no llega, esa corte muestra solo lo real, sin línea punteada.</li>
         <li>Se entrena con toda la historia hasta el último mes cerrado y se pronostica mes a mes hasta diciembre del año siguiente al actual (hoy: resto de 2026 y todo 2027).</li>
         <li>En el gráfico, la línea de fondo (navy, relleno) es lo <strong>real</strong>; la punteada naranja es el <strong>yhat</strong> de Prophet. En meses ya cerrados puedes comparar ambas; en los que aún no hay recepción, solo hay pronóstico.</li>
@@ -1333,21 +1467,13 @@ document.getElementById('f-proy-programa')?.addEventListener('change', renderPro
 
 
 def main() -> None:
-    print("Cargando credenciales...")
-    cfg = cargar_credenciales()
-    vista = cfg.get("VISTA") or VISTA
-    print(f"Conectando a {cfg['SERVIDOR']} / {cfg['BASE']} · {vista}")
-    print("El archivo Power BI no se modifica.")
-    conn = conectar(cfg)
-    cur = conn.cursor()
-    print("Consultando (solo lectura)...")
-    datos = consultar_cantidad(cur, vista)
-    conn.close()
+    print("El archivo Power BI no se modifica. La cantidad es la medida del informe, no fac_n_analisis.")
+    datos = consultar_cantidad()
     payload = {
         "generado": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "servidor": cfg["SERVIDOR"],
-        "base": cfg["BASE"],
-        "vista": vista,
+        "servidor": "Power BI",
+        "base": PBIX_PATH.name,
+        "vista": "Cantidad de análisis ACT",
         **datos,
     }
     OUT_HTML.write_text(render_html(payload), encoding="utf-8")
