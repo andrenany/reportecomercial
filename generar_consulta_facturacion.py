@@ -208,7 +208,7 @@ def analizar(cur, vista: str) -> dict:
         SELECT
             CONVERT(char(10), TRY_CONVERT(date, fecha_muestreo, 103), 23) AS dia,
             ISNULL(NULLIF(LTRIM(RTRIM(nombre_veterinario)), ''), '(sin veterinario)') AS veterinario,
-            ISNULL(NULLIF(LTRIM(RTRIM(empresa_servicio)), ''), '(sin empresa)') AS empresa,
+            ISNULL(NULLIF(LTRIM(RTRIM(nombre_empresaservicios)), ''), '(sin empresa)') AS empresa,
             ISNULL(NULLIF(LTRIM(RTRIM(centro)), ''), '(sin centro)') AS centro,
             SUM(CAST(ISNULL(co_km, 0) AS float)) AS co_km,
             SUM(
@@ -229,7 +229,7 @@ def analizar(cur, vista: str) -> dict:
         GROUP BY
             CONVERT(char(10), TRY_CONVERT(date, fecha_muestreo, 103), 23),
             ISNULL(NULLIF(LTRIM(RTRIM(nombre_veterinario)), ''), '(sin veterinario)'),
-            ISNULL(NULLIF(LTRIM(RTRIM(empresa_servicio)), ''), '(sin empresa)'),
+            ISNULL(NULLIF(LTRIM(RTRIM(nombre_empresaservicios)), ''), '(sin empresa)'),
             ISNULL(NULLIF(LTRIM(RTRIM(centro)), ''), '(sin centro)')
         """,
     )
@@ -709,7 +709,7 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
         <li><strong>Venta $</strong> = todas las filas del grupo: <code>fac_vtatotal × fac_uf</code> (UF de la línea × valor UF del día).</li>
         <li><strong>Costo operativo $</strong> = solo la sección <strong>“Costo Operativo”</strong>, en pesos (<code>fac_vtatotal × fac_uf</code>). Es lo facturado, no lo ingresado en la planilla.</li>
         <li><strong>Costo operativo UF</strong> = esa misma sección, en UF (<code>fac_vtatotal</code>, sin multiplicar por el valor UF del día). Se usa en el resumen por empresa y sede.</li>
-        <li><strong>CO km</strong>, <strong>Aumentos UF</strong> y <strong>Otros CO $</strong> salen de <strong>dbo.vw_atv_planilla_detalles</strong>. El cruce es <strong>fecha de muestreo + veterinario + empresa de servicio + centro</strong> (<code>empresa_servicio</code> = <code>nombre_empresaservicios</code>, <code>centro</code> = <code>nombre_centro</code>).</li>
+        <li><strong>CO km</strong>, <strong>Aumentos UF</strong> y <strong>Otros CO $</strong> salen de <strong>dbo.vw_atv_planilla_detalles</strong>. El cruce es <strong>fecha de muestreo + veterinario + empresa de servicio + centro</strong> (<code>nombre_empresaservicios</code> en ambas, <code>centro</code> = <code>nombre_centro</code>).</li>
         <li><strong>CO km</strong> = <code>co_km</code>. Son kilómetros, sin signo peso.</li>
         <li><strong>Aumentos UF</strong> = <code>co_extra + co_veterinario</code>. Esos dos campos vienen en UF.</li>
         <li><strong>Otros CO $</strong> = <code>co_peaje + co_transbordador + co_taxi + co_pasaje + co_colacion + co_alojamiento</code>. Pesos tal como se ingresaron, sin multiplicar por la UF. No entran <code>ga_vehiculo</code>, <code>ga_consumo</code> ni el texto <code>otros</code>.</li>
