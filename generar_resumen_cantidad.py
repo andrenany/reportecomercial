@@ -148,7 +148,7 @@ REGLAS_HTML = """
       <h3>Gráficos, Excel y actualización</h3>
       <ul>
         <li>Gráficos de análisis: misma fecha vs año cerrado; por año; técnica vs periodo anterior (top 20); empresa vs periodo anterior (top 15); por mes; por sede; por sede y mes; por programa.</li>
-        <li>Doble clic en un gráfico lo abre ampliado. Ahí también están Tabla, Copiar y Excel. Escape o un clic fuera lo cierra.</li>
+        <li>Doble clic en un gráfico lo abre ampliado. Ahí también están Tabla, Copiar y Excel. La X, Escape o un clic fuera lo cierra y el gráfico vuelve a su tamaño.</li>
         <li>Bajo estas reglas: ELF por sede y ELF por sede×mes. Entran técnicas cuyo nombre contiene ELF, <strong>excepto</strong> las Multiplex.</li>
         <li>Hoja <strong>Proyección</strong>: algoritmo Prophet (Meta) sobre la serie mensual sin ELF ni empresas ADL. Filtros por sede y programa. Vacío = modelo del total; con selección = modelo de esa corte (si hay varios, se suman).</li>
         <li>Cada gráfico: vista tabla, copiar y descargar Excel. El botón verde baja todas las tablas visibles de análisis (incluye ELF).</li>
@@ -807,35 +807,42 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
 .filters .f-excel span {{
   font-size:.62rem; font-weight:700; letter-spacing:.03em; text-transform:uppercase; color:var(--muted);
 }}
-.chart-box {{ cursor: zoom-in; }}
+.chart-box {{ cursor: zoom-in; max-width:100%; }}
 .chart-hint {{ margin:6px 2px 0; color:var(--muted); font-size:.72rem; }}
+.grid3 > *, .grid2 > *, .panel {{ min-width:0; }}
 .chart-modal {{
   display:none; position:fixed; inset:0; z-index:240;
-  background:rgba(8,28,46,.62); padding:22px;
-  align-items:center; justify-content:center;
+  background:rgba(8,28,46,.62); padding:24px; box-sizing:border-box;
 }}
-.chart-modal.on {{ display:flex; }}
+.chart-modal.on {{ display:grid; place-items:center; }}
 .chart-modal-card {{
-  width:min(1280px, 96vw); height:min(860px, 92vh);
+  width:min(1120px, 100%); height:min(780px, 100%);
+  max-width:100%; max-height:100%; box-sizing:border-box;
   background:#fff; border-radius:18px; padding:14px 16px 16px;
   display:flex; flex-direction:column; gap:8px;
+  overflow:hidden; min-width:0;
 }}
 .chart-modal-head {{ display:flex; justify-content:space-between; align-items:center; gap:12px; }}
 .chart-modal-head h2 {{ margin:0; font-size:1.05rem; color:var(--navy); }}
 .chart-modal-head button {{
-  border:1px solid var(--line); background:#fff; color:var(--navy);
-  border-radius:999px; padding:7px 12px; font:inherit; font-size:.78rem; font-weight:700; cursor:pointer;
+  width:36px; height:36px; padding:0; border:1px solid var(--line); background:#fff; color:var(--navy);
+  border-radius:50%; font:inherit; font-size:1.45rem; line-height:1; font-weight:500; cursor:pointer;
+  display:inline-flex; align-items:center; justify-content:center;
 }}
-.chart-modal-slot {{ flex:1; min-height:0; display:flex; }}
+.chart-modal-slot {{ flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; }}
 .chart-modal-slot .panel {{
-  flex:1; min-height:0; display:flex; flex-direction:column;
-  margin:0; border:none; box-shadow:none; padding:0;
+  flex:1; min-height:0; min-width:0; display:flex; flex-direction:column;
+  margin:0; border:none; box-shadow:none; padding:0; overflow:hidden;
 }}
 .chart-modal-slot .panel-head .titles {{ display:none; }}
 .chart-modal-slot .panel-head {{ justify-content:flex-end; margin-bottom:8px; }}
-.chart-modal-slot .chart-box {{ flex:1; height:auto !important; min-height:0; cursor:default; }}
-.chart-modal-slot .chart-table-wrap {{ flex:1; max-height:none; min-height:0; }}
+.chart-modal-slot .chart-box {{
+  flex:1 1 auto; width:100%; height:auto !important; min-height:0; min-width:0;
+  cursor:default; overflow:hidden;
+}}
+.chart-modal-slot .chart-table-wrap {{ flex:1; max-height:none; min-height:0; min-width:0; }}
 .chart-modal-slot .chart-hint {{ display:none; }}
+.chart-modal-placeholder {{ visibility:hidden; pointer-events:none; }}
 </style>
 </head>
 <body>
@@ -956,7 +963,7 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
   <div class="chart-modal-card" role="dialog" aria-modal="true" aria-labelledby="chart-modal-title">
     <div class="chart-modal-head">
       <h2 id="chart-modal-title">Gráfico ampliado</h2>
-      <button type="button" id="chart-modal-close">Cerrar</button>
+      <button type="button" id="chart-modal-close" aria-label="Cerrar">×</button>
     </div>
     <div class="chart-modal-slot" id="chart-modal-slot"></div>
   </div>
@@ -1619,16 +1626,35 @@ document.getElementById('f-proy-anio')?.addEventListener('change', renderProyecc
 document.getElementById('f-proy-sede')?.addEventListener('change', renderProyeccion);
 document.getElementById('f-proy-programa')?.addEventListener('change', renderProyeccion);
 
+function ajustarGrafico(id) {{
+  const canvas = document.getElementById(id);
+  const box = canvas && canvas.closest('.chart-box');
+  if (box && box.dataset.altoOriginal) box.style.height = box.dataset.altoOriginal;
+  if (box && box.closest('#chart-modal')) box.style.height = 'auto';
+  if (canvas) {{
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+  }}
+  if (charts[id]) {{
+    try {{ charts[id].resize(); }} catch (e) {{}}
+  }}
+}}
 function cerrarModalGrafico() {{
   const modal = document.getElementById('chart-modal');
   if (!modalGrafico || !modal) return;
-  const {{ panel, parent, next, id }} = modalGrafico;
-  if (next && next.parentNode === parent) parent.insertBefore(panel, next);
-  else parent.appendChild(panel);
+  const {{ panel, parent, next, id, placeholder }} = modalGrafico;
+  if (placeholder && placeholder.parentNode) {{
+    placeholder.parentNode.insertBefore(panel, placeholder);
+    placeholder.remove();
+  }} else if (next && next.parentNode === parent) parent.insertBefore(panel, next);
+  else if (parent) parent.appendChild(panel);
   modal.classList.remove('on');
   modal.hidden = true;
   modalGrafico = null;
-  if (charts[id]) charts[id].resize();
+  requestAnimationFrame(() => {{
+    ajustarGrafico(id);
+    requestAnimationFrame(() => ajustarGrafico(id));
+  }});
 }}
 function abrirModalGrafico(desde) {{
   const panel = desde && desde.closest('.panel');
@@ -1640,14 +1666,22 @@ function abrirModalGrafico(desde) {{
   cerrarModalGrafico();
   const title = panel.querySelector('h2');
   document.getElementById('chart-modal-title').textContent = title ? title.textContent : 'Gráfico ampliado';
-  modalGrafico = {{ panel, parent: panel.parentNode, next: panel.nextSibling, id: canvas.id }};
+  const placeholder = document.createElement('div');
+  placeholder.className = 'chart-modal-placeholder';
+  placeholder.style.height = panel.offsetHeight + 'px';
+  panel.parentNode.insertBefore(placeholder, panel);
+  modalGrafico = {{ panel, parent: panel.parentNode, next: panel.nextSibling, id: canvas.id, placeholder }};
   slot.appendChild(panel);
   modal.hidden = false;
   modal.classList.add('on');
-  requestAnimationFrame(() => {{ if (charts[canvas.id]) charts[canvas.id].resize(); }});
+  requestAnimationFrame(() => {{
+    ajustarGrafico(canvas.id);
+    requestAnimationFrame(() => ajustarGrafico(canvas.id));
+  }});
 }}
 function activarModalGraficos() {{
   document.querySelectorAll('.chart-box').forEach(box => {{
+    if (!box.dataset.altoOriginal) box.dataset.altoOriginal = box.style.height || '';
     if (!box.parentNode.querySelector('.chart-hint')) {{
       const hint = document.createElement('p');
       hint.className = 'chart-hint';
