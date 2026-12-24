@@ -74,6 +74,8 @@ REGLAS_HTML = """
         <li>No entran costo operativo, anatomía patológica, I+D, proteómica, ATL ni PVE.</li>
         <li>Periodo actual = filtros de calendario (año/mes) + empresa + sede + unidad + programa + técnica acortada.</li>
         <li>Periodo anterior = mismos meses, un año antes. Si no eliges mes y el año actual llega p. ej. hasta septiembre, el anterior es enero–septiembre del año previo (no el año completo).</li>
+        <li>El gráfico <strong>Misma fecha y año cerrado</strong> usa el día de recepción. La fecha de corte es hoy si el año mirado es el año en curso; si el año ya terminó, el corte es el 31 de diciembre. Compara el periodo actual hasta esa fecha, el año anterior hasta la misma fecha, y el año anterior cerrado completo.</li>
+        <li>Si hay meses elegidos, el corte por día aplica solo dentro de esos meses. El año cerrado, en ese caso, suma esos mismos meses del año anterior completos.</li>
         <li>Variación = actual − anterior. % variación = variación / anterior.</li>
         <li>El gráfico <strong>Por año</strong> no usa el filtro de calendario; sí empresa, sede, unidad, programa y técnica acortada.</li>
         <li>Si el calendario cubre más de un año, las tablas Excel de meses incluyen el año en cada fila (p. ej. Enero 2025, Enero 2026).</li>
@@ -145,7 +147,8 @@ REGLAS_HTML = """
     <div class="panel rules-box">
       <h3>Gráficos, Excel y actualización</h3>
       <ul>
-        <li>Gráficos de análisis: por año; técnica vs periodo anterior (top 20); empresa vs periodo anterior (top 15); por mes; por sede; por sede y mes; por programa.</li>
+        <li>Gráficos de análisis: misma fecha vs año cerrado; por año; técnica vs periodo anterior (top 20); empresa vs periodo anterior (top 15); por mes; por sede; por sede y mes; por programa.</li>
+        <li>Doble clic en un gráfico lo abre ampliado. Ahí también están Tabla, Copiar y Excel. Escape o un clic fuera lo cierra.</li>
         <li>Bajo estas reglas: ELF por sede y ELF por sede×mes. Entran técnicas cuyo nombre contiene ELF, <strong>excepto</strong> las Multiplex.</li>
         <li>Hoja <strong>Proyección</strong>: algoritmo Prophet (Meta) sobre la serie mensual sin ELF ni empresas ADL. Filtros por sede y programa. Vacío = modelo del total; con selección = modelo de esa corte (si hay varios, se suman).</li>
         <li>Cada gráfico: vista tabla, copiar y descargar Excel. El botón verde baja todas las tablas visibles de análisis (incluye ELF).</li>
@@ -406,6 +409,7 @@ def _bloque(df: pd.DataFrame, unidad, columna_n: str, programa: pd.Series) -> pd
     return pd.DataFrame({
         "anio": fecha[ok].dt.year.astype(int).to_numpy(),
         "mes": fecha[ok].dt.month.astype(int).to_numpy(),
+        "dia": fecha[ok].dt.day.astype(int).to_numpy(),
         "empresa": _etiqueta(empresa, "(sin empresa)")[ok].to_numpy(),
         "sede": _etiqueta(sede, "(sin sede)")[ok].to_numpy(),
         "unidad": unidad_s[ok].astype("string").to_numpy(),
@@ -488,6 +492,11 @@ def consultar_cantidad() -> dict:
     print("  · cubo cantidad (año×mes×empresa×sede×unidad×programa×técnica)...")
     todo = pd.concat(partes, ignore_index=True)
     del partes
+    diario_src = (
+        todo.groupby(["anio", "mes", "dia", "empresa", "sede", "unidad", "programa", "tecnica"], as_index=False)["n"]
+        .sum()
+    )
+    diario_src = diario_src[diario_src["n"] != 0]
     todo = (
         todo.groupby(["anio", "mes", "empresa", "sede", "unidad", "programa", "tecnica"], as_index=False)["n"]
         .sum()
@@ -525,6 +534,23 @@ def consultar_cantidad() -> dict:
         rows.append(fila)
         anios.add(anio)
 
+    diario = []
+    for rec in diario_src.itertuples(index=False):
+        tecnica = nz(rec.tecnica, "(sin tecnica)")
+        if tecnica in {"(sin tecnica)", "(en blanco)"} or es_elf(tecnica):
+            continue
+        diario.append([
+            int(rec.anio),
+            int(rec.mes),
+            int(rec.dia),
+            internar(dims, "e", nz(rec.empresa, "(sin empresa)")),
+            internar(dims, "s", nz(rec.sede, "(sin sede)")),
+            internar(dims, "u", nz(rec.unidad, "(sin unidad)")),
+            internar(dims, "p", nz(rec.programa, "(sin programa)")),
+            internar(dims, "t", tecnica),
+            int(round(float(rec.n))),
+        ])
+
     dims["ta"] = [tecnica_acortada(x) for x in dims["t"]]
     del dims["_map"]
     anio_obj = datetime.now().year
@@ -533,6 +559,7 @@ def consultar_cantidad() -> dict:
     return {
         "dims": dims,
         "rows": rows,
+        "diario": diario,
         "elf": elf_rows,
         "anios": sorted(anios),
         "anio_default": max(anios) if anios else anio_obj,
@@ -546,6 +573,12 @@ def consultar_cantidad() -> dict:
 
 def render_html(payload: dict) -> str:
     data = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
+    p_corte = panel_chart(
+        "Misma fecha y año cerrado",
+        "Compara el año mirado hasta la fecha de corte, el año anterior hasta esa misma fecha, y el año anterior cerrado. Usa empresa, sede, unidad, programa, técnica y meses. Doble clic para ampliar.",
+        "cCorte",
+        excel=True,
+    )
     p_anio = panel_chart(
         "Por año",
         "Evolución de la cantidad de análisis. No aplica el filtro de calendario (año/mes), sí empresa, sede, unidad, programa y técnica acortada.",
@@ -774,6 +807,35 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
 .filters .f-excel span {{
   font-size:.62rem; font-weight:700; letter-spacing:.03em; text-transform:uppercase; color:var(--muted);
 }}
+.chart-box {{ cursor: zoom-in; }}
+.chart-hint {{ margin:6px 2px 0; color:var(--muted); font-size:.72rem; }}
+.chart-modal {{
+  display:none; position:fixed; inset:0; z-index:240;
+  background:rgba(8,28,46,.62); padding:22px;
+  align-items:center; justify-content:center;
+}}
+.chart-modal.on {{ display:flex; }}
+.chart-modal-card {{
+  width:min(1280px, 96vw); height:min(860px, 92vh);
+  background:#fff; border-radius:18px; padding:14px 16px 16px;
+  display:flex; flex-direction:column; gap:8px;
+}}
+.chart-modal-head {{ display:flex; justify-content:space-between; align-items:center; gap:12px; }}
+.chart-modal-head h2 {{ margin:0; font-size:1.05rem; color:var(--navy); }}
+.chart-modal-head button {{
+  border:1px solid var(--line); background:#fff; color:var(--navy);
+  border-radius:999px; padding:7px 12px; font:inherit; font-size:.78rem; font-weight:700; cursor:pointer;
+}}
+.chart-modal-slot {{ flex:1; min-height:0; display:flex; }}
+.chart-modal-slot .panel {{
+  flex:1; min-height:0; display:flex; flex-direction:column;
+  margin:0; border:none; box-shadow:none; padding:0;
+}}
+.chart-modal-slot .panel-head .titles {{ display:none; }}
+.chart-modal-slot .panel-head {{ justify-content:flex-end; margin-bottom:8px; }}
+.chart-modal-slot .chart-box {{ flex:1; height:auto !important; min-height:0; cursor:default; }}
+.chart-modal-slot .chart-table-wrap {{ flex:1; max-height:none; min-height:0; }}
+.chart-modal-slot .chart-hint {{ display:none; }}
 </style>
 </head>
 <body>
@@ -806,7 +868,7 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
 
   <div class="tab-pane on" id="tab-analisis">
   <div class="filters" id="filters">
-    <p class="hint-multi">Filtros multi-selección. Vacío = todos. Calendario = año y mes de recepción. El periodo anterior son los mismos meses del año previo.</p>
+    <p class="hint-multi">Filtros multi-selección. Vacío = todos. Calendario = año y mes de recepción. Los gráficos de meses comparan meses cerrados. El comparativo de arriba corta a la misma fecha y también muestra el año anterior cerrado. Doble clic en un gráfico para ampliarlo.</p>
     <label class="f">Empresa<div class="msel" id="f-empresa" data-empty="Todas"></div></label>
     <label class="f">Sede<div class="msel" id="f-sede" data-empty="Todas"></div></label>
     <label class="f">Unidad<div class="msel" id="f-unidad" data-empty="Todas"></div></label>
@@ -821,6 +883,10 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
   </div>
 
   <div class="kpis" id="kpis"></div>
+  <div class="kpis" id="kpis-corte"></div>
+  <div style="margin-bottom:14px">
+    {p_corte}
+  </div>
   <div class="grid3">
     {p_anio}
     {p_tec}
@@ -886,6 +952,15 @@ footer {{ text-align:center; color:var(--muted); font-size:.78rem; padding:16px;
     </div>
   </div>
 </div>
+<div class="chart-modal" id="chart-modal" hidden>
+  <div class="chart-modal-card" role="dialog" aria-modal="true" aria-labelledby="chart-modal-title">
+    <div class="chart-modal-head">
+      <h2 id="chart-modal-title">Gráfico ampliado</h2>
+      <button type="button" id="chart-modal-close">Cerrar</button>
+    </div>
+    <div class="chart-modal-slot" id="chart-modal-slot"></div>
+  </div>
+</div>
 <footer>ADL Diagnostic Chile · solo lectura SQL · el archivo Power BI no se modifica</footer>
 <script>
 const RAW = {data};
@@ -893,6 +968,7 @@ const MESES = {json.dumps(MES_NOM[1:], ensure_ascii=False)};
 const PAL = {{ act:'#003E6D', ant:'#70BBFF', var:'#F37021', line:'#0A8F9C' }};
 const SEDE_COLS = ['#003E6D','#F37021','#0A8F9C','#2F9E71','#7B68A6','#E8A317','#D64545','#5B738B'];
 const charts = {{}};
+let modalGrafico = null;
 function fmtN(v) {{
   return (Number(v)||0).toLocaleString('es-CL', {{ maximumFractionDigits: 0 }});
 }}
@@ -1028,6 +1104,7 @@ function fillFilters() {{
 }}
 
 function render() {{
+  cerrarModalGrafico();
   const f = currentFilters();
   const D = RAW.dims;
   const byYear = new Map();
@@ -1281,6 +1358,86 @@ function render() {{
   }}
   sedeMesChart('cSedeMes', bySedeYm, meses);
   sedeMesChart('cElfSedeMes', byElfSedeYm, meses);
+  renderCorte(f);
+}}
+
+function diasDelMes(anio, mes) {{
+  return new Date(anio, mes, 0).getDate();
+}}
+function fechaVista() {{
+  const d = new Date();
+  return {{ y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }};
+}}
+function corteDelAnio(anio) {{
+  const hoy = fechaVista();
+  if (anio !== hoy.y) return {{ m: 12, d: 31, abierto: false }};
+  return {{ m: hoy.m, d: Math.min(hoy.d, diasDelMes(anio, hoy.m)), abierto: true }};
+}}
+function dentroDeCorte(mes, dia, corte) {{
+  if (mes < corte.m) return true;
+  if (mes > corte.m) return false;
+  return dia <= corte.d;
+}}
+function fmtFecha(anio, mes, dia) {{
+  return String(dia).padStart(2, '0') + '/' + String(mes).padStart(2, '0') + '/' + anio;
+}}
+function passDimsDia(r, f) {{
+  return passDims([r[0], r[1], r[3], r[4], r[5], r[6], r[7]], f);
+}}
+function renderCorte(f) {{
+  const aniosSel = f.anio.size ? [...f.anio] : [RAW.anio_default || fechaVista().y];
+  const anioAct = Math.max(...aniosSel.map(Number));
+  const anioAnt = anioAct - 1;
+  const corte = corteDelAnio(anioAct);
+  const corteAnt = {{ m: corte.m, d: Math.min(corte.d, diasDelMes(anioAnt, corte.m)) }};
+  let act = 0, misma = 0, cerrado = 0;
+  for (const r of (RAW.diario || [])) {{
+    if (!passDimsDia(r, f)) continue;
+    if (f.mes.size && !f.mes.has(r[1])) continue;
+    const n = r[8] || 0;
+    if (r[0] === anioAct && dentroDeCorte(r[1], r[2], corte)) act += n;
+    if (r[0] === anioAnt && dentroDeCorte(r[1], r[2], corteAnt)) misma += n;
+    if (r[0] === anioAnt) cerrado += n;
+  }}
+  const pctMisma = varPct(act, misma);
+  const pctCerrado = varPct(act, cerrado);
+  const corteTxt = fmtFecha(anioAct, corte.m, corte.d);
+  const corteAntTxt = fmtFecha(anioAnt, corteAnt.m, corteAnt.d);
+  const cerradoTxt = f.mes.size ? 'meses elegidos de ' + anioAnt + ', completos' : '01/01/' + anioAnt + ' a 31/12/' + anioAnt;
+  const kpis = document.getElementById('kpis-corte');
+  if (kpis) {{
+    kpis.innerHTML = `
+      <div class="kpi"><div class="l">Actual hasta ${{corteTxt}}</div><div class="v">${{fmtN(act)}}</div><div class="h">Año ${{anioAct}}, misma medida</div></div>
+      <div class="kpi"><div class="l">Misma fecha ${{anioAnt}}</div><div class="v">${{fmtN(misma)}}</div><div class="h">Hasta ${{corteAntTxt}} · ${{fmtPct(pctMisma)}}</div></div>
+      <div class="kpi"><div class="l">Año ${{anioAnt}} cerrado</div><div class="v">${{fmtN(cerrado)}}</div><div class="h">${{cerradoTxt}} · ${{fmtPct(pctCerrado)}}</div></div>
+      <div class="kpi accent"><div class="l">Diferencia de corte</div><div class="v">${{fmtN(cerrado - misma)}}</div><div class="h">Lo que el año cerrado suma después del ${{corteAntTxt}}</div></div>`;
+  }}
+  const desc = document.querySelector('[data-panel="cCorte"] .desc');
+  if (desc) {{
+    desc.textContent = 'Actual hasta ' + corteTxt + ' vs ' + anioAnt + ' hasta ' + corteAntTxt + ', y vs ' + anioAnt + ' cerrado. Respeta empresa, sede, unidad, programa, técnica y meses. Doble clic para ampliar.';
+  }}
+  makeChart('cCorte', {{
+    type: 'bar',
+    data: {{
+      labels: ['Actual hasta ' + corteTxt, 'Misma fecha ' + anioAnt, anioAnt + ' cerrado'],
+      datasets: [{{
+        label: 'Cantidad de análisis',
+        data: [act, misma, cerrado],
+        backgroundColor: [PAL.act, PAL.ant, PAL.var],
+        borderRadius: 8,
+      }}]
+    }},
+    options: {{
+      responsive: true, maintainAspectRatio: false,
+      plugins: {{ legend: {{ display: false }}, datalabels: dlInt(), tooltip: tipNum }},
+      scales: {{ y: {{ beginAtZero: true, ticks: {{ callback: v => fmtN(v) }} }}, x: {{ grid: {{ display: false }} }} }}
+    }}
+  }});
+  registerChartTable('cCorte', ['Comparación', 'Cantidad', 'Variación vs actual', '% vs actual'], [
+    ['Actual hasta ' + corteTxt, act, 0, 0],
+    ['Misma fecha ' + anioAnt + ' (hasta ' + corteAntTxt + ')', misma, act - misma, Number(pctMisma.toFixed(1))],
+    [anioAnt + ' cerrado', cerrado, act - cerrado, Number(pctCerrado.toFixed(1))],
+  ]);
 }}
 
 fillFilters();
@@ -1288,6 +1445,7 @@ fillFilters();
   document.getElementById(id).addEventListener('change', render);
 }});
 render();
+activarModalGraficos();
 
 function mergePuntos(listas) {{
   const map = new Map();
@@ -1460,6 +1618,61 @@ fillProyFiltros();
 document.getElementById('f-proy-anio')?.addEventListener('change', renderProyeccion);
 document.getElementById('f-proy-sede')?.addEventListener('change', renderProyeccion);
 document.getElementById('f-proy-programa')?.addEventListener('change', renderProyeccion);
+
+function cerrarModalGrafico() {{
+  const modal = document.getElementById('chart-modal');
+  if (!modalGrafico || !modal) return;
+  const {{ panel, parent, next, id }} = modalGrafico;
+  if (next && next.parentNode === parent) parent.insertBefore(panel, next);
+  else parent.appendChild(panel);
+  modal.classList.remove('on');
+  modal.hidden = true;
+  modalGrafico = null;
+  if (charts[id]) charts[id].resize();
+}}
+function abrirModalGrafico(desde) {{
+  const panel = desde && desde.closest('.panel');
+  const canvas = panel && panel.querySelector('canvas');
+  const modal = document.getElementById('chart-modal');
+  const slot = document.getElementById('chart-modal-slot');
+  if (!panel || !canvas || !charts[canvas.id] || !modal || !slot) return;
+  if (panel.closest('#chart-modal')) return;
+  cerrarModalGrafico();
+  const title = panel.querySelector('h2');
+  document.getElementById('chart-modal-title').textContent = title ? title.textContent : 'Gráfico ampliado';
+  modalGrafico = {{ panel, parent: panel.parentNode, next: panel.nextSibling, id: canvas.id }};
+  slot.appendChild(panel);
+  modal.hidden = false;
+  modal.classList.add('on');
+  requestAnimationFrame(() => {{ if (charts[canvas.id]) charts[canvas.id].resize(); }});
+}}
+function activarModalGraficos() {{
+  document.querySelectorAll('.chart-box').forEach(box => {{
+    if (!box.parentNode.querySelector('.chart-hint')) {{
+      const hint = document.createElement('p');
+      hint.className = 'chart-hint';
+      hint.textContent = 'Doble clic para ampliar. En grande también puedes ver la tabla, copiar y bajar Excel.';
+      box.insertAdjacentElement('afterend', hint);
+    }}
+    box.addEventListener('dblclick', (e) => {{
+      e.preventDefault();
+      abrirModalGrafico(box);
+    }});
+    const tabla = box.parentNode.querySelector('.chart-table-wrap');
+    tabla?.addEventListener('dblclick', (e) => {{
+      e.preventDefault();
+      abrirModalGrafico(tabla);
+    }});
+  }});
+  const modal = document.getElementById('chart-modal');
+  document.getElementById('chart-modal-close')?.addEventListener('click', cerrarModalGrafico);
+  modal?.addEventListener('click', (e) => {{
+    if (e.target === modal) cerrarModalGrafico();
+  }});
+  document.addEventListener('keydown', (e) => {{
+    if (e.key === 'Escape') cerrarModalGrafico();
+  }});
+}}
 </script>
 </body>
 </html>
@@ -1479,6 +1692,7 @@ def main() -> None:
     OUT_HTML.write_text(render_html(payload), encoding="utf-8")
     print(f"OK -> {OUT_HTML}")
     print(f"  Grupos: {datos['n_grupos']:,} · Análisis: {datos['total']:,} · Año default: {datos['anio_default']}")
+    print(f"  Diario: {len(datos.get('diario') or []):,} grupos")
     print(f"  ELF (sin multiplex): {datos.get('n_elf', 0):,} grupos · {datos.get('total_elf', 0):,} análisis")
     proy = datos.get("proyeccion") or {}
     if proy.get("ok"):
