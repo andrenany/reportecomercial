@@ -348,9 +348,8 @@ footer { text-align:center; color:var(--muted); font-size:.78rem; padding:16px; 
   flex:1 1 auto; width:100%; height:auto !important; min-height:0; min-width:0;
   cursor:default; overflow:hidden;
 }
-.chart-modal-slot .chart-table-wrap { flex:1; max-height:none; min-height:0; min-width:0; }
+.chart-modal-slot .chart-table-wrap { flex:1; max-height:none; min-height:0; min-width:0; font-size:.95rem; }
 .chart-modal-slot .chart-hint { display:none; }
-.chart-modal-placeholder { visibility:hidden; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -647,7 +646,7 @@ footer { text-align:center; color:var(--muted); font-size:.78rem; padding:16px; 
       <h3>Gráficos, Excel y actualización</h3>
       <ul>
         <li>Gráficos de análisis: misma fecha vs año cerrado; por año; técnica vs periodo anterior (top 20); empresa vs periodo anterior (top 15); por mes; por sede; por sede y mes; por programa.</li>
-        <li>Doble clic en un gráfico lo abre ampliado. Ahí también están Tabla, Copiar y Excel. La X, Escape o un clic fuera lo cierra y el gráfico vuelve a su tamaño.</li>
+        <li>Doble clic en un gráfico lo abre ampliado, con números más grandes. El gráfico de la página se queda en su lugar. En el ampliado también están Tabla, Copiar y Excel. La X, Escape o un clic fuera lo cierra.</li>
         <li>Bajo estas reglas: ELF por sede y ELF por sede×mes. Entran técnicas cuyo nombre contiene ELF, <strong>excepto</strong> las Multiplex.</li>
         <li>Hoja <strong>Proyección</strong>: algoritmo Prophet (Meta) sobre la serie mensual sin ELF ni empresas ADL. Filtros por sede y programa. Vacío = modelo del total; con selección = modelo de esa corte (si hay varios, se suman).</li>
         <li>Cada gráfico: vista tabla, copiar y descargar Excel. El botón verde baja todas las tablas visibles de análisis (incluye ELF).</li>
@@ -1899,62 +1898,100 @@ document.getElementById('f-proy-anio')?.addEventListener('change', renderProyecc
 document.getElementById('f-proy-sede')?.addEventListener('change', renderProyeccion);
 document.getElementById('f-proy-programa')?.addEventListener('change', renderProyeccion);
 
-function ajustarGrafico(id) {
-  const canvas = document.getElementById(id);
-  const box = canvas && canvas.closest('.chart-box');
-  if (box && box.dataset.altoOriginal) box.style.height = box.dataset.altoOriginal;
-  if (box && box.closest('#chart-modal')) box.style.height = 'auto';
-  if (canvas) {
-    canvas.style.width = '100%';
-    canvas.style.height = '100%';
+function copiarConFunciones(valor) {
+  if (Array.isArray(valor)) return valor.map(copiarConFunciones);
+  if (valor && typeof valor === 'object' && !(valor instanceof Date)) {
+    const out = {};
+    Object.keys(valor).forEach(k => { out[k] = copiarConFunciones(valor[k]); });
+    return out;
   }
-  if (charts[id]) {
-    try { charts[id].resize(); } catch (e) {}
+  return valor;
+}
+function agrandarNumerosModal(options, data) {
+  if (options) {
+    options.plugins = options.plugins || {};
+    const dl = options.plugins.datalabels;
+    if (dl && dl.display !== false) {
+      dl.font = Object.assign({}, dl.font || {}, { size: 18, weight: '700' });
+    }
+    const scales = options.scales || {};
+    Object.keys(scales).forEach(key => {
+      const scale = scales[key];
+      if (!scale) return;
+      scale.ticks = scale.ticks || {};
+      scale.ticks.font = Object.assign({}, scale.ticks.font || {}, { size: 15 });
+    });
+    if (options.plugins.legend) {
+      options.plugins.legend.labels = options.plugins.legend.labels || {};
+      options.plugins.legend.labels.font = Object.assign({}, options.plugins.legend.labels.font || {}, { size: 14 });
+    }
   }
+  ((data && data.datasets) || []).forEach(ds => {
+    if (!ds || !ds.datalabels) return;
+    ds.datalabels.font = Object.assign({}, ds.datalabels.font || {}, { size: 18, weight: '700' });
+  });
 }
 function cerrarModalGrafico() {
   const modal = document.getElementById('chart-modal');
-  if (!modalGrafico || !modal) return;
-  const { panel, parent, next, id, placeholder } = modalGrafico;
-  if (placeholder && placeholder.parentNode) {
-    placeholder.parentNode.insertBefore(panel, placeholder);
-    placeholder.remove();
-  } else if (next && next.parentNode === parent) parent.insertBefore(panel, next);
-  else if (parent) parent.appendChild(panel);
-  modal.classList.remove('on');
-  modal.hidden = true;
+  const slot = document.getElementById('chart-modal-slot');
+  if (modalGrafico && modalGrafico.modalId) destroyChart(modalGrafico.modalId);
+  if (slot) slot.innerHTML = '';
+  if (modal) {
+    modal.classList.remove('on');
+    modal.hidden = true;
+  }
   modalGrafico = null;
-  requestAnimationFrame(() => {
-    ajustarGrafico(id);
-    requestAnimationFrame(() => ajustarGrafico(id));
-  });
 }
 function abrirModalGrafico(desde) {
   const panel = desde && desde.closest('.panel');
   const canvas = panel && panel.querySelector('canvas');
+  const src = canvas && charts[canvas.id];
   const modal = document.getElementById('chart-modal');
   const slot = document.getElementById('chart-modal-slot');
-  if (!panel || !canvas || !charts[canvas.id] || !modal || !slot) return;
+  if (!panel || !canvas || !src || !modal || !slot) return;
   if (panel.closest('#chart-modal')) return;
   cerrarModalGrafico();
   const title = panel.querySelector('h2');
   document.getElementById('chart-modal-title').textContent = title ? title.textContent : 'Gráfico ampliado';
-  const placeholder = document.createElement('div');
-  placeholder.className = 'chart-modal-placeholder';
-  placeholder.style.height = panel.offsetHeight + 'px';
-  panel.parentNode.insertBefore(placeholder, panel);
-  modalGrafico = { panel, parent: panel.parentNode, next: panel.nextSibling, id: canvas.id, placeholder };
-  slot.appendChild(panel);
+  const modalId = canvas.id + '-amp';
+  const clone = panel.cloneNode(true);
+  clone.querySelectorAll('.chart-hint').forEach(el => el.remove());
+  const cloneCanvas = clone.querySelector('canvas');
+  cloneCanvas.id = modalId;
+  cloneCanvas.removeAttribute('width');
+  cloneCanvas.removeAttribute('height');
+  cloneCanvas.style.width = '';
+  cloneCanvas.style.height = '';
+  const wrap = clone.querySelector('.chart-table-wrap');
+  const srcWrap = document.getElementById('tbl-' + canvas.id);
+  if (wrap) {
+    wrap.id = 'tbl-' + modalId;
+    if (srcWrap) {
+      wrap.innerHTML = srcWrap.innerHTML;
+      wrap.classList.toggle('show', srcWrap.classList.contains('show'));
+    }
+  }
+  const srcBox = panel.querySelector('.chart-box');
+  const cloneBox = clone.querySelector('.chart-box');
+  if (srcBox && cloneBox) cloneBox.style.display = srcBox.style.display;
+  clone.querySelectorAll('[data-target]').forEach(btn => { btn.dataset.target = modalId; });
+  clone.dataset.panel = modalId;
+  slot.appendChild(clone);
+  const data = copiarConFunciones(src.config.data);
+  const options = copiarConFunciones(src.config.options || {});
+  agrandarNumerosModal(options, data);
+  options.responsive = true;
+  options.maintainAspectRatio = false;
   modal.hidden = false;
   modal.classList.add('on');
+  charts[modalId] = new Chart(cloneCanvas, { type: src.config.type, data, options });
+  modalGrafico = { modalId, id: canvas.id };
   requestAnimationFrame(() => {
-    ajustarGrafico(canvas.id);
-    requestAnimationFrame(() => ajustarGrafico(canvas.id));
+    try { charts[modalId] && charts[modalId].resize(); } catch (e) {}
   });
 }
 function activarModalGraficos() {
   document.querySelectorAll('.chart-box').forEach(box => {
-    if (!box.dataset.altoOriginal) box.dataset.altoOriginal = box.style.height || '';
     if (!box.parentNode.querySelector('.chart-hint')) {
       const hint = document.createElement('p');
       hint.className = 'chart-hint';
